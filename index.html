@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Présences par QR code</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#f3f6fb;--card:#fff;--ink:#14213d;--mut:#5b6b88;--blue:#1d4ed8;--line:#d5deee;--ok:#0f7b4f}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1626;--card:#16213a;--ink:#e8eefb;--mut:#9fb0d0;--blue:#6b9bff;--line:#2a3a5c;--ok:#4cd39b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Georgia,"Times New Roman",serif}
+header{padding:20px 16px 0;max-width:900px;margin:auto}
+h1{font-size:1.6rem;margin:0 0 12px}
+nav{display:flex;gap:4px;border-bottom:2px solid var(--line)}
+nav button{font:inherit;background:none;border:0;padding:10px 16px;color:var(--mut);cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-2px}
+nav button[aria-selected=true]{color:var(--blue);border-color:var(--blue);font-weight:bold}
+main{max-width:900px;margin:auto;padding:16px}
+section{display:none;background:var(--card);border:1px solid var(--line);padding:20px;border-radius:6px}
+section.on{display:block}
+label{display:block;margin:12px 0 4px;color:var(--mut);font-size:.9rem}
+input,select,textarea{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
+button.act{font:inherit;background:var(--blue);color:#fff;border:0;padding:10px 18px;border-radius:4px;cursor:pointer;margin-top:14px}
+button.act.alt{background:none;color:var(--blue);border:1px solid var(--blue)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+#qr{margin:16px 0;display:inline-block;background:#fff;padding:12px}
+.row{display:flex;gap:16px;flex-wrap:wrap}.row>*{flex:1;min-width:200px}
+.msg{margin-top:12px;color:var(--ok);font-weight:bold}
+video{width:100%;max-width:360px;background:#000;border-radius:4px}
+.tw{overflow-x:auto;margin-top:12px}
+table{border-collapse:collapse;width:100%;min-width:560px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{background:var(--bg);color:var(--mut);font-weight:normal}
+.small{font-size:.85rem;color:var(--mut)}
+</style>
+</head>
+<body>
+<header>
+<h1>Présences par QR code</h1>
+<nav role="tablist">
+<button role="tab" data-t="ins" aria-selected="true">Inscription</button>
+<button role="tab" data-t="scan" aria-selected="false">Enseignant</button>
+<button role="tab" data-t="dir" aria-selected="false">Direction</button>
+</nav>
+</header>
+<main>
+
+<section id="ins" class="on">
+<div class="row">
+<div>
+<label for="nom">Nom et prénom</label><input id="nom">
+<label for="classe">Classe</label><input id="classe">
+<label for="filiere">Filière</label><input id="filiere">
+<button class="act" id="gen">Générer le QR code</button>
+</div>
+<div>
+<div id="qr"></div><br>
+<button class="act alt" id="dl" style="display:none">Télécharger l’image</button>
+</div>
+</div>
+</section>
+
+<section id="scan">
+<div class="row">
+<div>
+<video id="vid" playsinline></video><canvas id="cv" hidden></canvas><br>
+<button class="act" id="cam">Activer la caméra</button>
+</div>
+<div>
+<label for="txt">Ou collez le texte lu par votre lecteur QR</label>
+<textarea id="txt" rows="3"></textarea>
+<button class="act alt" id="addtxt">Enregistrer la présence</button>
+</div>
+</div>
+<div class="msg" id="smsg" role="status"></div>
+</section>
+
+<section id="dir">
+<div class="row">
+<div><label for="q">Rechercher un étudiant</label><input id="q" type="search"></div>
+<div><label for="fd">Date</label><input id="fd" type="date"></div>
+</div>
+<button class="act" id="xl">Exporter Excel</button> <button class="act alt" id="rf">Actualiser</button>
+<p class="small" id="src"></p>
+<div class="tw"><table><thead><tr><th>#</th><th>Date</th><th>Heure</th><th>Nom et prénom</th><th>Classe</th><th>Filière</th></tr></thead><tbody id="tb"></tbody></table></div>
+<p class="small" id="empty"></p>
+<details style="margin-top:20px"><summary>Synchronisation Google Sheets</summary>
+<label for="url">Adresse du script Google Apps Script (/exec)</label><input id="url" placeholder="https://script.google.com/macros/s/.../exec">
+<button class="act alt" id="saveurl">Enregistrer l’adresse</button>
+<p class="small">Chaque lecture y est envoyée avec : #, Date, Heure, Nom et prénom, Classe, Filière.</p>
+</details>
+</section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const KEY="presences_v1",URLK="presences_url";
+const load=()=>{try{return JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){return[]}};
+const save=d=>{try{localStorage.setItem(KEY,JSON.stringify(d))}catch(e){}};
+
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("nav button").forEach(x=>x.setAttribute("aria-selected",x===b));
+  document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id===b.dataset.t));
+  if(b.dataset.t==="dir")refresh();
+  if(b.dataset.t!=="scan")stopCam();
+});
+
+/* 1. QR */
+let qr;
+$("gen").onclick=()=>{
+  const n=$("nom").value.trim(),c=$("classe").value.trim(),f=$("filiere").value.trim();
+  if(!n||!c||!f){alert("Renseignez le nom, la classe et la filière.");return}
+  $("qr").innerHTML="";
+  qr=new QRCode($("qr"),{text:JSON.stringify({n,c,f}),width:220,height:220,correctLevel:QRCode.CorrectLevel.M});
+  $("dl").style.display="inline-block";
+};
+$("dl").onclick=()=>{
+  const cv=$("qr").querySelector("canvas");if(!cv)return;
+  const a=document.createElement("a");a.href=cv.toDataURL("image/png");
+  a.download="qr-"+$("nom").value.trim().replace(/\s+/g,"-")+".png";a.click();
+};
+
+/* 2. Lecture */
+function record(raw){
+  let o;
+  try{o=JSON.parse(raw)}catch(e){o=null}
+  if(!o||!o.n){$("smsg").textContent="";alert("QR code non reconnu.");return false}
+  const d=load(),now=new Date();
+  const row={id:d.length+1,date:now.toLocaleDateString("fr-FR"),iso:now.toISOString().slice(0,10),heure:now.toLocaleTimeString("fr-FR"),nom:o.n,classe:o.c,filiere:o.f};
+  d.push(row);save(d);
+  $("smsg").textContent="Présence enregistrée : "+row.nom+" ("+row.classe+", "+row.filiere+") à "+row.heure;
+  push(row);
+  return true;
+}
+function push(r){
+  let u="";try{u=localStorage.getItem(URLK)||""}catch(e){}
+  if(!u)return;
+  fetch(u,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain"},
+    body:JSON.stringify([r.id,r.date,r.heure,r.nom,r.classe,r.filiere])}).catch(()=>{});
+}
+$("addtxt").onclick=()=>{if(record($("txt").value.trim()))$("txt").value=""};
+
+let stream,loop,last=0;
+async function startCam(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});
+    const v=$("vid");v.srcObject=stream;await v.play();
+    const cv=$("cv"),ctx=cv.getContext("2d",{willReadFrequently:true});
+    loop=setInterval(()=>{
+      if(!v.videoWidth)return;
+      cv.width=v.videoWidth;cv.height=v.videoHeight;ctx.drawImage(v,0,0);
+      const img=ctx.getImageData(0,0,cv.width,cv.height);
+      const c=jsQR(img.data,img.width,img.height);
+      if(c&&Date.now()-last>3000){last=Date.now();record(c.data)}
+    },300);
+    $("cam").textContent="Arrêter la caméra";
+  }catch(e){alert("Caméra indisponible. Utilisez le champ de texte.")}
+}
+function stopCam(){
+  clearInterval(loop);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$("cam").textContent="Activer la caméra";
+}
+$("cam").onclick=()=>stream?stopCam():startCam();
+
+/* 4. Direction */
+let DATA=load();
+async function refresh(){
+  let u="";try{u=localStorage.getItem(URLK)||""}catch(e){}
+  if(!u){DATA=load();$("src").textContent="Source : cet appareil uniquement.";render();return}
+  $("src").textContent="Chargement depuis Google Sheets…";
+  try{
+    const r=await fetch(u),j=await r.json();
+    DATA=j.slice(1).map(a=>{
+      const m=String(a[1]).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      return{id:a[0],date:a[1],iso:m?m[3]+"-"+m[2]+"-"+m[1]:"",heure:a[2],nom:a[3],classe:a[4],filiere:a[5]};
+    });
+    $("src").textContent="Source : Google Sheets, à jour.";
+  }catch(e){DATA=load();$("src").textContent="Google Sheets injoignable. Données de cet appareil affichées."}
+  render();
+}
+function filtered(){
+  const q=$("q").value.trim().toLowerCase(),fd=$("fd").value;
+  return DATA.filter(r=>(!q||(r.nom+" "+r.classe+" "+r.filiere).toLowerCase().includes(q))&&(!fd||r.iso===fd));
+}
+function render(){
+  const rows=filtered(),tb=$("tb");tb.innerHTML="";
+  rows.forEach(r=>{
+    const tr=document.createElement("tr");
+    [r.id,r.date,r.heure,r.nom,r.classe,r.filiere].forEach(v=>{const td=document.createElement("td");td.textContent=v;tr.appendChild(td)});
+    tb.appendChild(tr);
+  });
+  $("empty").textContent=rows.length?rows.length+" passage(s).":"Aucune présence enregistrée pour ces critères.";
+}
+$("rf").onclick=refresh;$("q").oninput=render;$("fd").oninput=render;
+
+/* 5. Excel */
+$("xl").onclick=()=>{
+  const rows=filtered();
+  if(!rows.length){alert("Rien à exporter.");return}
+  const aoa=[["#","Date","Heure","Nom et prénom","Classe","Filière"],...rows.map(r=>[r.id,r.date,r.heure,r.nom,r.classe,r.filiere])];
+  const ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=[{wch:5},{wch:12},{wch:10},{wch:28},{wch:12},{wch:20}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Présences");
+  XLSX.writeFile(wb,"presences.xlsx");
+};
+
+/* Google Sheets */
+try{$("url").value=localStorage.getItem(URLK)||""}catch(e){}
+$("saveurl").onclick=()=>{try{localStorage.setItem(URLK,$("url").value.trim())}catch(e){}alert("Adresse enregistrée.");refresh()};
+render();
+</script>
+</body>
+</html>
